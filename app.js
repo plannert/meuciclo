@@ -2,22 +2,19 @@ const $=s=>document.querySelector(s), app=$('#app'), nav=$('#nav');
 const local=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,16);
 const today=()=>local().slice(0,10), br=k=>k.split('-').reverse().slice(0,2).join('/');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
-let db,key,salt,view='home',sel=today(),month=today().slice(0,7),period=30;
-const b64=u=>{let s='';new Uint8Array(u).forEach(c=>s+=String.fromCharCode(c));return btoa(s)}, un=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-async function derive(pin){const m=await crypto.subtle.importKey('raw',new TextEncoder().encode(pin),'PBKDF2',false,['deriveKey']);
-  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},m,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
-async function save(){const iv=crypto.getRandomValues(new Uint8Array(12));
-  const c=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(db)));
-  try{localStorage.setItem('mc',JSON.stringify({salt:b64(salt),iv:b64(iv),c:b64(c)}))}catch(e){alert('Não foi possível salvar. Faça um backup.')}}
-function lock(){db=key=null;nav.hidden=true;const has=localStorage.getItem('mc');
-  app.innerHTML=`<h1>Meu Ciclo</h1><section><h2>${has?'Digite sua senha':'Crie uma senha'}</h2><input id="pin" type="password" autocomplete="off"><button class="p" id="go">Entrar</button>
-  <p><small>Mínimo de 6 caracteres. Se esquecer, não há como recuperar os dados.</small></p>${has?'':'<label>Ou restaurar backup<input type="file" id="imp"></label>'}</section>`;
-  $('#go').onclick=async()=>{const pin=$('#pin').value;if(pin.length<6)return alert('Use ao menos 6 caracteres.');
-    const s=JSON.parse(localStorage.getItem('mc'));salt=s?un(s.salt):crypto.getRandomValues(new Uint8Array(16));key=await derive(pin);
-    if(!s){db={cfg:null,days:{}};await save()}
-    else try{db=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un(s.iv)},key,un(s.c))))}catch{return alert('Senha incorreta.')}
-    view=db.cfg?'home':'cfg';render()};
-  if($('#imp'))$('#imp').onchange=async e=>{localStorage.setItem('mc',await e.target.files[0].text());lock()}}
+let db,view='home',sel=today(),month=today().slice(0,7),period=30;
+const un=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function save(){try{localStorage.setItem('mc',JSON.stringify(db))}catch(e){alert('Não foi possível salvar. Faça um backup.')}}
+async function decrypt(s,pin){const m=await crypto.subtle.importKey('raw',new TextEncoder().encode(pin),'PBKDF2',false,['deriveKey']);
+  const k=await crypto.subtle.deriveKey({name:'PBKDF2',salt:un(s.salt),iterations:600000,hash:'SHA-256'},m,{name:'AES-GCM',length:256},false,['decrypt']);
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un(s.iv)},k,un(s.c))))}
+async function read(text){let s=JSON.parse(text);
+  if(s&&s.c){const pin=prompt('Digite a senha antiga (só desta vez):');if(pin===null)throw 0;s=await decrypt(s,pin)}
+  if(s&&!s.days)throw 0;return s}
+async function start(){const raw=localStorage.getItem('mc');
+  try{db=(raw&&await read(raw))||{cfg:null,days:{}}}
+  catch{app.innerHTML='<h1>Meu Ciclo</h1><section><p>Não foi possível abrir os dados salvos.</p><button class="p" id="retry">Tentar de novo</button></section>';$('#retry').onclick=start;return}
+  if(raw)await save();view=db.cfg?'home':'cfg';render()}
 const bleeding=d=>d&&['leve','moderado','intenso'].includes(d.bleed);
 function home(){const c=db.cfg,t=today(),s=status(db.days,c,local()),n=pillNo(t,c),start=add(t,1-n);
   const msg=s.level==='risk'?[`Use preservativo até pelo menos ${br(s.risk.until)}`,`Motivo: ${s.risk.why}. A proteção pode estar reduzida. Se houve relação sem preservativo nos últimos dias, procure hoje um médico ou farmacêutico sobre contracepção de emergência.`]
@@ -64,7 +61,7 @@ function cfg(){const c=db.cfg||{pack:today(),first:today(),time:'21:00',how:'out
   return `<h1>Ajustes</h1><section><label>Primeiro dia da cartela atual<input type="date" id="pack" value="${c.pack}"></label><label>Primeiro dia de uso da Slinda<input type="date" id="first" value="${c.first}"></label><label>Horário habitual<input type="time" id="time" value="${c.time}"></label>
   <label>Como começou<select id="how"><option value="outro">Outra situação ou não sei</option><option value="menses"${c.how==='menses'?' selected':''}>No 1º dia da menstruação</option></select></label><button class="p" id="scfg">Salvar ajustes</button></section>
   <section><h2>Lembrete</h2><small>Este app não envia notificações. Crie um alarme diário no app Relógio, com um nome discreto.</small></section>
-  <section><button id="exp">Fazer backup criptografado</button><button class="p" id="wipe">Apagar todos os dados</button></section>`}
+  <section><button id="exp">Fazer backup</button><small>O backup não tem senha. Guarde em local seguro.</small><label>Restaurar backup<input type="file" id="imp"></label><button class="p" id="wipe">Apagar todos os dados</button></section>`}
 function render(){nav.hidden=!db.cfg;app.innerHTML={home,cal,day,rep,cfg}[view]();
   nav.innerHTML=[['home','Início'],['cal','Calendário'],['day','Registrar'],['rep','Relatórios'],['cfg','Ajustes']].map(([v,l])=>`<button data-v="${v}" class="${v===view?'on':''}">${l}</button>`).join('');
   const on=(id,ev,f)=>$(id)&&($(id)[ev]=f), v=id=>$('#'+id).value, ck=id=>$('#'+id).checked;
@@ -82,8 +79,8 @@ function render(){nav.hidden=!db.cfg;app.innerHTML={home,cal,day,rep,cfg}[view](
   on('#pdf','onclick',()=>{if(confirm('O PDF terá dados íntimos e não será criptografado. Continuar?'))print()});
   on('#exp','onclick',()=>{const f=new File([localStorage.getItem('mc')],'backup.txt',{type:'text/plain'});
     if(navigator.canShare?.({files:[f]}))navigator.share({files:[f]}).catch(()=>{});else{const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()}});
-  on('#wipe','onclick',()=>{if(confirm('Apagar tudo definitivamente?')){localStorage.removeItem('mc');lock()}});}
+  on('#imp','onchange',async e=>{try{const n=await read(await e.target.files[0].text());if(!confirm('Substituir os dados atuais pelo backup?'))return;db=n;await save();start()}catch{alert('Backup inválido ou senha incorreta.')}});
+  on('#wipe','onclick',()=>{if(confirm('Apagar tudo definitivamente?')){localStorage.removeItem('mc');start()}});}
 document.onclick=e=>{const b=e.target.closest('[data-v],[data-d]');if(!b||!db)return;if(b.dataset.d){if(b.dataset.d>today())return;sel=b.dataset.d;view='day'}else view=b.dataset.v;render();scrollTo(0,0)};
-let hidden=0;document.onvisibilitychange=()=>{if(document.hidden)hidden=Date.now();else if(db&&Date.now()-hidden>60000)lock()};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
-lock();
+start();
