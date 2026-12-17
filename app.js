@@ -2,7 +2,7 @@ const $=s=>document.querySelector(s), app=$('#app'), nav=$('#nav');
 const local=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,16);
 const today=()=>local().slice(0,10), br=k=>k.split('-').reverse().slice(0,2).join('/');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
-let db,view='home',sel=today(),month=today().slice(0,7),period=30;
+let multi=null,db,view='home',sel=today(),month=today().slice(0,7),period=30;
 const un=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function save(){try{localStorage.setItem('mc',JSON.stringify(db))}catch(e){alert('Não foi possível salvar. Faça um backup.')}}
 async function decrypt(s,pin){const m=await crypto.subtle.importKey('raw',new TextEncoder().encode(pin),'PBKDF2',false,['deriveKey']);
@@ -30,8 +30,10 @@ function home(){const c=db.cfg,t=today(),s=status(db.days,c,local()),n=pillNo(t,
   <p>Sintomas: ${sy?br(sy)+', '+esc(db.days[sy].sym.join(', ')):'nenhum'}</p><p>Última relação: ${sx?br(sx):'nenhuma'}</p></section>
   <section><h2>Ovulação</h2><small>A Slinda age principalmente inibindo a ovulação. Janela fértil de calendário não se aplica, mesmo após uma falha não dá para saber o dia. Não use o app como método contraceptivo.</small></section>`}
 function cal(){const first=month+'-01',pad=new Date(first+'T12:00').getDay(),len=new Date(+month.slice(0,4),+month.slice(5),0).getDate();
-  return `<h1>Calendário</h1><input type="month" id="month" value="${month}"><section class="g">${'DSTQQSS'.split('').map(x=>`<small>${x}</small>`).join('')}${'<i></i>'.repeat(pad)}${[...Array(len)].map((_,i)=>{const k=add(first,i),d=db.days[k];return `<button data-d="${k}" class="${bleeding(d)?'bl':d?.bleed==='escape'?'sp':pillNo(k,db.cfg)>24?'pl':''}">${i+1}${d?.sex?'♥':''}</button>`}).join('')}</section>
-  <small>Escuro: sangramento. Contorno: escape. Lilás: placebo. ♥: relação.</small>`}
+  return `<h1>Calendário</h1><input type="month" id="month" value="${month}"><section class="g">${'DSTQQSS'.split('').map(x=>`<small>${x}</small>`).join('')}${'<i></i>'.repeat(pad)}${[...Array(len)].map((_,i)=>{const k=add(first,i),d=db.days[k];return `<button data-d="${k}" class="${multi?.has(k)?'sel ':''}${bleeding(d)?'bl':d?.bleed==='escape'?'sp':pillNo(k,db.cfg)>24?'pl':''}">${i+1}${d?.sex?'♥':''}${d?.pill==='ok'?'✓':''}</button>`}).join('')}</section>
+  <button class="p" id="multi">${multi?'Cancelar seleção':'Selecionar vários dias'}</button>
+  ${multi?`<section><p>${multi.size} dia(s) selecionado(s)</p><button class="p" id="mpill">Marcar pílula tomada</button><small>Só para dias tomados sem atraso importante. Atrasos e esquecimentos: registre no próprio dia.</small>${sel_('mint','Fluxo',['leve','moderado','intenso'],'moderado')}<button class="p" id="mbleed">Marcar menstruação</button></section>`:''}
+  <small>✓: pílula tomada. Vinho: menstruação ou sangramento. Contorno: escape. Lilás: placebo. ♥: relação.</small>`}
 const opt=(a,v)=>a.map(x=>`<option${x===v?' selected':''}>${x}</option>`).join('');
 const sel_=(id,l,a,v)=>`<label>${l}<select id="${id}">${opt(a,v)}</select></label>`;
 const chk=(id,l,v)=>`<label class="c"><input type="checkbox" id="${id}"${v?' checked':''}>${l}</label>`;
@@ -65,6 +67,10 @@ function cfg(){const c=db.cfg||{pack:today(),first:today(),time:'21:00',how:'out
 function render(){nav.hidden=!db.cfg;app.innerHTML={home,cal,day,rep,cfg}[view]();
   nav.innerHTML=[['home','Início'],['cal','Calendário'],['day','Registrar'],['rep','Relatórios'],['cfg','Ajustes']].map(([v,l])=>`<button data-v="${v}" class="${v===view?'on':''}">${l}</button>`).join('');
   const on=(id,ev,f)=>$(id)&&($(id)[ev]=f), v=id=>$('#'+id).value, ck=id=>$('#'+id).checked;
+  on('#multi','onclick',()=>{multi=multi?null:new Set();render()});
+  const bulk=async f=>{if(!multi.size)return alert('Toque nos dias primeiro.');multi.forEach(k=>db.days[k]=f(db.days[k]||{}));await save();multi=null;render()};
+  on('#mpill','onclick',()=>{if(multi.size&&!confirm('Confirmar que tomou a pílula nesses dias, sem atraso importante?'))return;bulk(d=>d.pill?d:{...d,pill:'ok',at:''})});
+  on('#mbleed','onclick',()=>{const b=v('mint');bulk(d=>({...d,bleed:b}))});
   on('#take','onclick',async()=>{const t=today();db.days[t]={...db.days[t],pill:'ok',at:db.days[t]?.at||local()};await save();render()});
   on('#month','onchange',e=>{month=e.target.value||month;render()});
   on('#date','onchange',e=>{sel=e.target.value||sel;render()});
@@ -81,6 +87,6 @@ function render(){nav.hidden=!db.cfg;app.innerHTML={home,cal,day,rep,cfg}[view](
     if(navigator.canShare?.({files:[f]}))navigator.share({files:[f]}).catch(()=>{});else{const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()}});
   on('#imp','onchange',async e=>{try{const n=await read(await e.target.files[0].text());if(!confirm('Substituir os dados atuais pelo backup?'))return;db=n;await save();start()}catch{alert('Backup inválido ou senha incorreta.')}});
   on('#wipe','onclick',()=>{if(confirm('Apagar tudo definitivamente?')){localStorage.removeItem('mc');start()}});}
-document.onclick=e=>{const b=e.target.closest('[data-v],[data-d]');if(!b||!db)return;if(b.dataset.d){if(b.dataset.d>today())return;sel=b.dataset.d;view='day'}else view=b.dataset.v;render();scrollTo(0,0)};
+document.onclick=e=>{const b=e.target.closest('[data-v],[data-d]');if(!b||!db)return;if(b.dataset.d){if(b.dataset.d>today())return;if(view==='cal'&&multi){const k=b.dataset.d;multi.has(k)?multi.delete(k):multi.add(k);return render()}sel=b.dataset.d;view='day'}else{view=b.dataset.v;multi=null}render();scrollTo(0,0)};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 start();
